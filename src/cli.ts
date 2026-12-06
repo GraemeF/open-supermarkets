@@ -824,14 +824,17 @@ program
       // document.cookie it includes HttpOnly cookies — which is all of the ones that
       // matter here.
       if (options.header || options.stdin) {
-        if (providerName !== 'tesco' && providerName !== 'tesco-hu') {
-          console.error('❌ --header is currently available for --provider tesco and --provider tesco-hu.');
+        if (providerName !== 'tesco' && providerName !== 'tesco-hu' && providerName !== 'ocado') {
+          console.error('❌ --header and --stdin are currently available for --provider tesco, tesco-hu and ocado.');
           process.exit(1);
         }
         const header = options.stdin
           ? require('fs').readFileSync(0, 'utf-8')
           : options.header;
-        if (providerName === 'tesco-hu') {
+        if (providerName === 'ocado') {
+          const { importSessionFromHeader } = await import('./providers/ocado');
+          importSessionFromHeader(header);
+        } else if (providerName === 'tesco-hu') {
           const { importSessionFromHeader, SESSION_FILE } = await import('./providers/tesco-hu/session');
           const session = importSessionFromHeader(header);
           console.log(`✅ Imported ${session.cookies.length} cookies from header — tesco-hu session saved to ${SESSION_FILE}, valid until ${session.expiresAt}`);

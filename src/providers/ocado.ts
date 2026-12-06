@@ -45,7 +45,8 @@ const PRODUCTS_URL = '/api/webproductpagews/v6/products';
 const SESSION_DIR = path.join(os.homedir(), '.ocado');
 const SESSION_FILE = path.join(SESSION_DIR, 'session.json');
 
-const USER_AGENT = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36';
+export const USER_AGENT = 'open-supermarkets (+https://github.com/GraemeF/open-supermarkets)';
+const OCADO_DOMAIN = 'ocado.com';
 
 const NOT_IMPLEMENTED_YET =
   'Ocado slot booking and checkout have not been reverse-engineered ' +
@@ -238,7 +239,7 @@ export class OcadoProvider implements GroceryProvider {
   async login(email: string, password: string): Promise<void> {
     // Playwright login against https://www.ocado.com/login.
     // If this proves brittle (Ocado tweaks their SPA), use
-    // `groc --provider ocado import-session --file <cookies.json>` instead —
+    // `groc --provider ocado import-session --stdin` instead —
     // the same escape hatch the Tesco provider uses for Akamai.
     const { chromium } = await import('playwright');
     const browser = await chromium.launch({ headless: false });
@@ -315,7 +316,7 @@ export class OcadoProvider implements GroceryProvider {
     if (!tok) {
       throw new Error(
         'No CSRF token in ocado.com HTML — session expired or logged out. ' +
-        'Run `groc --provider ocado login` or `import-session --file <cookies.json>`.'
+        'Run `groc --provider ocado login` or `import-session --stdin`.'
       );
     }
     this.csrfToken = tok;
@@ -402,7 +403,7 @@ export class OcadoProvider implements GroceryProvider {
       // Its total absence means we got the AWS WAF challenge or a login page.
       throw new Error(
         'Ocado returned a page with no product data — AWS WAF challenge or expired session. ' +
-        'Run `groc --provider ocado login` or `import-session --file <cookies.json>`.'
+        'Run `groc --provider ocado login` or `import-session --stdin`.'
       );
     }
     const entities = extractProductEntities(html);
@@ -694,15 +695,60 @@ export function importSession(filePath: string): void {
     .map((c: any) => ({
       name: c.name ?? c.Name,
       value: c.value ?? c.Value,
-      domain: c.domain ?? c.Domain ?? '.ocado.com',
+      domain: c.domain ?? c.Domain ?? `.${OCADO_DOMAIN}`,
       path: c.path ?? c.Path ?? '/',
       expires: c.expirationDate ?? c.expires ?? -1,
       httpOnly: c.httpOnly ?? c.HttpOnly ?? false,
       secure: c.secure ?? c.Secure ?? false,
       sameSite: c.sameSite ?? c.SameSite ?? 'Lax',
-    }));
-  if (cookies.length === 0) throw new Error('No cookies found in the file — check the export format.');
+    }))
+    .filter((c: any) => isOcadoDomain(c.domain));
+  if (cookies.length === 0) throw new Error('No Ocado cookies found in the file — check the export format.');
 
   OcadoProvider.saveSession(cookies);
   console.log(`✅ Imported ${cookies.length} cookies to ${SESSION_FILE}`);
+}
+
+function isOcadoDomain(domain: string): boolean {
+  const host = domain.replace(/^\./, '').toLowerCase();
+  return host === OCADO_DOMAIN || host.endsWith(`.${OCADO_DOMAIN}`);
+}
+
+/**
+ * Import the raw `Cookie:` request header copied from DevTools → Network on
+ * any ocado.com request. A browser sends a request only the cookies that
+ * belong to its host, so every cookie in the header is Ocado's.
+ *
+ * Usage: groc --provider ocado import-session --stdin
+ */
+export function importSessionFromHeader(header: string): void {
+  const cookies = header
+    .trim()
+    .replace(/^Cookie:\s*/i, '')
+    .replace(/^["']|["']$/g, '')
+    .split(';')
+    .map(pair => pair.trim())
+    .map(pair => ({ eq: pair.indexOf('='), pair }))
+    .filter(({ eq }) => eq > 0)
+    .map(({ eq, pair }) => ({
+      name: pair.slice(0, eq).trim(),
+      value: pair.slice(eq + 1).trim(),
+      domain: `.${OCADO_DOMAIN}`,
+      path: '/',
+      expires: -1,
+      httpOnly: false,
+      secure: true,
+      sameSite: 'Lax',
+    }))
+    .filter(c => c.name && c.value);
+  if (cookies.length === 0) {
+    throw new Error(
+      'No cookies parsed from that header.\n' +
+      'Expected something like: name=value; name2=value2; ...\n' +
+      'In DevTools → Network, pick an ocado.com request, then Request Headers → Cookie.'
+    );
+  }
+
+  OcadoProvider.saveSession(cookies);
+  console.log(`✅ Imported ${cookies.length} cookies from header to ${SESSION_FILE}`);
 }
