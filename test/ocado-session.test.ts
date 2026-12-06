@@ -14,7 +14,7 @@ const scratchHome = fs.mkdtempSync(path.join(os.tmpdir(), 'ocado-session-'));
 process.env.HOME = scratchHome;
 
 // Loaded after HOME is set, because the session path is fixed when the module loads.
-const { OcadoProvider, importSession, importSessionFromHeader } = require('../src/providers/ocado');
+const { OcadoProvider, USER_AGENT, importSession, importSessionFromHeader } = require('../src/providers/ocado');
 
 const sessionFile = path.join(scratchHome, '.ocado', 'session.json');
 const savedCookies = (): any[] => JSON.parse(fs.readFileSync(sessionFile, 'utf-8')).cookies;
@@ -50,10 +50,22 @@ function writeCookieFile(cookies: object[]): string {
 (async () => {
   console.log('Ocado user agent');
 
-  await check('requests name the tool, not a browser', () => {
-    const agent = (new OcadoProvider() as any).client.defaults.headers['User-Agent'];
+  await check('every request the client sends names the tool, not a browser', async () => {
+    const client = (new OcadoProvider() as any).client;
+    let sent: any;
+    client.defaults.adapter = async (config: any) => {
+      sent = config;
+      return { data: '', status: 200, statusText: 'OK', headers: {}, config };
+    };
+    await client.get('/anything');
+    const agent = String(sent.headers['User-Agent']);
     assert.match(agent, /open-supermarkets/);
     assert.doesNotMatch(agent, /Mozilla|Chrome|Safari|Macintosh/);
+  });
+
+  await check('the user agent the login browser is given names the tool, not a browser', () => {
+    assert.match(USER_AGENT, /open-supermarkets/);
+    assert.doesNotMatch(USER_AGENT, /Mozilla|Chrome|Safari|Macintosh/);
   });
 
   console.log('Ocado import-session');

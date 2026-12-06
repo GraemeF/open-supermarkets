@@ -45,7 +45,7 @@ const PRODUCTS_URL = '/api/webproductpagews/v6/products';
 const SESSION_DIR = path.join(os.homedir(), '.ocado');
 const SESSION_FILE = path.join(SESSION_DIR, 'session.json');
 
-const USER_AGENT = 'open-supermarkets (+https://github.com/GraemeF/open-supermarkets)';
+export const USER_AGENT = 'open-supermarkets (+https://github.com/GraemeF/open-supermarkets)';
 const OCADO_DOMAIN = 'ocado.com';
 
 const NOT_IMPLEMENTED_YET =
