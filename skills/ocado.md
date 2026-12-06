@@ -44,8 +44,12 @@ npm install
 # Option 1 — Playwright login:
 npm run groc -- --provider ocado login --email EMAIL --password PASS
 
-# Option 2 — Import cookies from a real browser (recommended, beats the WAF):
-# Log in at ocado.com, export cookies with the "Cookie Editor" extension, then:
+# Option 2 — Import the Cookie header from a real browser (recommended, beats the WAF):
+# Log in at ocado.com, then in DevTools → Network pick any ocado.com request,
+# right-click Request Headers → Cookie → Copy value, and pipe it in:
+npm run groc -- --provider ocado import-session --stdin
+
+# Or import a cookie file; only cookies for ocado.com are kept:
 npm run groc -- --provider ocado import-session --file ~/Downloads/ocado-cookies.json
 
 # Session saved to ~/.ocado/session.json
