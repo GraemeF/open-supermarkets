@@ -305,6 +305,19 @@ export function shelfLifeDays(raw?: { quantity?: unknown; unit?: unknown } | nul
 }
 
 /**
+ * The text of each offer Ocado states for a product. A search page's entity
+ * lists offers under `offers`, and the product endpoint under `promotions`.
+ * Ocado sends neither key for a product with no offer, so that is an empty
+ * list. Undefined when an offer is listed without its text, because the
+ * product then has an offer we cannot state.
+ */
+export function offerTexts(e: any): string[] | undefined {
+  const listed = [e?.offers, e?.promotions].find(Array.isArray) ?? [];
+  const texts = listed.map((offer: any) => String(offer?.description ?? '').trim());
+  return texts.every((text: string) => text !== '') ? texts : undefined;
+}
+
+/**
  * Map one `productEntities` entry onto the shared `Product` shape.
  *
  * Exported as a standalone function — the same shape `tesco-hu` uses — so the
@@ -330,6 +343,7 @@ export function normaliseEntity(e: any, provider: string = 'ocado'): Product {
     review_count: e?.ratingSummary?.count ?? undefined,
     size: e?.size?.value ?? undefined,
     shelf_life_days: shelfLifeDays(e?.guaranteedProductLife),
+    offers: offerTexts(e),
   };
 }
 
@@ -713,16 +727,17 @@ export class OcadoProvider implements GroceryProvider {
     for (const p of await this.productsInfo(uuids)) info.set(p.productId, p);
 
     const basketItems: BasketItem[] = items.map((i: any) => {
-      const p = info.get(i.productId) ?? {};
+      const p = info.get(i.productId);
       const qty = i.quantity ?? 0;
       const lineTotal = toPrice(i?.finalPrice?.amount);
       return {
         item_id: i.productId,
         product_uid: i.productId,
-        name: p.name ?? i.productId,
+        name: p?.name ?? i.productId,
         quantity: qty,
         unit_price: perUnit(lineTotal, qty),
         total_price: lineTotal,
+        offers: p ? offerTexts(p) : undefined,
       };
     });
 

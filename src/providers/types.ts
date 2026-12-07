@@ -57,6 +57,12 @@ export interface Product {
    * nothing — never assume a default.
    */
   shelf_life_days?: number;
+  /**
+   * The retailer's text for each offer on the product, as its site shows it,
+   * such as "Buy any 2 for £10" or "Now £10.50, was £13.10". Empty means the
+   * retailer says the product has no offer. Absent means it said nothing.
+   */
+  offers?: string[];
 }
 
 export interface BasketItem {
@@ -67,6 +73,8 @@ export interface BasketItem {
   /** null when the retailer does not expose reliable line pricing. */
   unit_price: number | null;
   total_price: number | null;
+  /** The offers on the line's product, as `Product.offers` defines them. */
+  offers?: string[];
 }
 
 export interface Basket {
