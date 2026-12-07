@@ -33,7 +33,10 @@ const CHALLENGE = { status: 202, headers: { 'x-amzn-waf-action': 'challenge' }, 
 const SEARCH_PAGE = {
   status: 200,
   headers: {},
-  data: '<html>"productEntities":{}</html>',
+  data:
+    '<html><script>window.__INITIAL_STATE__=' +
+    '{"data":{"products":{"productEntities":{}},"search":{"catalogue":{"data":{"productGroups":[]}}}}}' +
+    '</script></html>',
 };
 
 let failures = 0;
