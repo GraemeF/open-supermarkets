@@ -308,16 +308,14 @@ export function shelfLifeDays(raw?: { quantity?: unknown; unit?: unknown } | nul
  * The text of each offer Ocado states for a product. A search page's entity
  * lists offers under `offers`, and the product endpoint under `promotions`,
  * where its `offers` is always null. Either is null when the product has no
- * offer. Undefined when the entity holds neither key.
+ * offer. Undefined when the entity holds neither key, or lists an offer
+ * without its text, because the product then has an offer we cannot state.
  */
 export function offerTexts(e: any): string[] | undefined {
   const listed = [e?.offers, e?.promotions].find(Array.isArray);
-  if (listed) {
-    return listed
-      .map((offer: any) => offer?.description)
-      .filter((text: unknown): text is string => typeof text === 'string' && text.trim() !== '');
-  }
-  return e?.offers === null || e?.promotions === null ? [] : undefined;
+  if (!listed) return e?.offers === null || e?.promotions === null ? [] : undefined;
+  const texts = listed.map((offer: any) => String(offer?.description ?? '').trim());
+  return texts.every((text: string) => text !== '') ? texts : undefined;
 }
 
 /**

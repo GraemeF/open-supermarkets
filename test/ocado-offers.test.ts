@@ -162,6 +162,16 @@ const offersByName = (rows: { name: string; offers?: string[] }[]) =>
     assert.strictEqual(products[0].offers, undefined);
   });
 
+  await check('a product with an offer that carries no text has unknown offers, not an empty list', async () => {
+    const { offerTexts } = require('../src/providers/ocado');
+    assert.strictEqual(offerTexts({ offers: null, promotions: [{ promoId: 'p1', type: 'OFFER' }] }), undefined);
+  });
+
+  await check('an offer’s text is shown without the spacing around it', async () => {
+    const { offerTexts } = require('../src/providers/ocado');
+    assert.deepStrictEqual(offerTexts({ offers: [{ description: '  Buy any 2 for £10 ' }] }), ['Buy any 2 for £10']);
+  });
+
   if (failures) {
     console.error(`\n${failures} failed`);
     process.exit(1);
