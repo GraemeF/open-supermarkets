@@ -157,6 +157,13 @@ const names = (products: { name: string }[]) => products.map((p) => p.name);
     await assert.rejects(providerServing(page).search('eggs'), /no search result list/);
   });
 
+  await check('a search page whose state does not parse is an error of its own', async () => {
+    const page =
+      `<html>${link(TROLLEY_CHEDDAR)}<script>window.__INITIAL_STATE__=` +
+      `{"data":{"products":{"productEntities":{}}}; window.other = 1</script></html>`;
+    await assert.rejects(providerServing(page).search('eggs'), /initial state could not be read/);
+  });
+
   if (failures) {
     console.error(`\n${failures} failed`);
     process.exit(1);

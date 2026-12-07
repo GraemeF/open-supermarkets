@@ -259,10 +259,10 @@ function extractInitialState(html: string): any {
  * The product ids a search page ranks, in the order the page shows them,
  * sponsored ones included. A signed-in page also carries the trolley's lines
  * in `productEntities` and links them from the trolley panel; they are not
- * here unless the search found them. Undefined when the page has no result list.
+ * here unless the search found them. Undefined when the state has no result list.
  */
-function searchResultIds(html: string): string[] | undefined {
-  const groups = extractInitialState(html)?.data?.search?.catalogue?.data?.productGroups;
+function searchResultIds(state: any): string[] | undefined {
+  const groups = state?.data?.search?.catalogue?.data?.productGroups;
   if (!Array.isArray(groups)) return undefined;
   const ids = groups.flatMap((g: any) => (Array.isArray(g?.products) ? g.products : []));
   return [...new Set<string>(ids)];
@@ -625,14 +625,18 @@ export class OcadoProvider implements GroceryProvider {
 
   async search(query: string, options?: SearchOptions): Promise<Product[]> {
     const html = await this.fetchListingPage(`/search?q=${encodeURIComponent(query)}`);
-    const ids = searchResultIds(html);
+    const state = extractInitialState(html);
+    if (!state) {
+      throw new Error('Ocado returned a search page whose initial state could not be read.');
+    }
+    const ids = searchResultIds(state);
     if (!ids) {
       throw new Error(
         'Ocado returned a search page with no search result list, so its layout has changed. ' +
         'Its other product data, such as the trolley, is not a search result.'
       );
     }
-    const entities = extractProductEntities(html);
+    const entities: Record<string, any> = state.data?.products?.productEntities ?? {};
     return ids
       .map(id => entities[id])
       .filter(e => e?.name)
