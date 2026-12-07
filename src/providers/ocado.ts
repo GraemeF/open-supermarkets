@@ -238,6 +238,36 @@ export function extractProductEntities(html: string): Record<string, any> {
   }
 }
 
+/**
+ * The page's initial state, `window.__INITIAL_STATE__=<json>`. JSON inside a
+ * script element cannot hold a literal `</script>`, so the tag's end bounds it.
+ */
+function extractInitialState(html: string): any {
+  const marker = 'window.__INITIAL_STATE__=';
+  const start = html.indexOf(marker);
+  if (start < 0) return undefined;
+  const end = html.indexOf('</script>', start);
+  if (end < 0) return undefined;
+  try {
+    return JSON.parse(html.slice(start + marker.length, end).trim().replace(/;$/, ''));
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The product ids a search page ranks, in the order the page shows them,
+ * sponsored ones included. A signed-in page also carries the trolley's lines
+ * in `productEntities` and links them from the trolley panel; they are not
+ * here unless the search found them. Undefined when the state has no result list.
+ */
+function searchResultIds(state: any): string[] | undefined {
+  const groups = state?.data?.search?.catalogue?.data?.productGroups;
+  if (!Array.isArray(groups)) return undefined;
+  const ids = groups.flatMap((g: any) => (Array.isArray(g?.products) ? g.products : []));
+  return [...new Set<string>(ids)];
+}
+
 /** Fresh CSRF token scraped from any ocado.com page's HTML. */
 function scrapeCsrf(html: string): string | null {
   const m = /"csrf":\{"token":"([^"]+)"/.exec(html);
@@ -540,23 +570,12 @@ export class OcadoProvider implements GroceryProvider {
   }
 
   /**
-   * Scrape a server-rendered listing page (search results, favourites,
-   * regulars, category browse) into ranked Products. All these pages embed
-   * the same `productEntities` blob; DOM anchor order = site ranking.
+   * Scrape a server-rendered listing page (favourites, regulars, category
+   * browse) into ranked Products. All these pages embed the same
+   * `productEntities` blob; DOM anchor order = site ranking.
    */
   private async scrapeProductsPage(urlPath: string, limit = 100): Promise<Product[]> {
-    const res = await this.client.get(urlPath, {
-      headers: { Accept: 'text/html,application/xhtml+xml' },
-    });
-    const html = String(res.data);
-    if (!html.includes('"productEntities"')) {
-      // A real listing page always embeds the blob (empty for zero results).
-      // Its total absence means we got the AWS WAF challenge or a login page.
-      throw new Error(
-        'Ocado returned a page with no product data — AWS WAF challenge or expired session. ' +
-        'Run `groc --provider ocado login` or `import-session --stdin`.'
-      );
-    }
+    const html = await this.fetchListingPage(urlPath);
     const entities = extractProductEntities(html);
 
     const bySku: Record<string, any> = {};
@@ -586,10 +605,43 @@ export class OcadoProvider implements GroceryProvider {
     return out;
   }
 
+  private async fetchListingPage(urlPath: string): Promise<string> {
+    const res = await this.client.get(urlPath, {
+      headers: { Accept: 'text/html,application/xhtml+xml' },
+    });
+    const html = String(res.data);
+    if (!html.includes('"productEntities"')) {
+      // A real listing page always embeds the blob (empty for zero results).
+      // Its total absence means we got the AWS WAF challenge or a login page.
+      throw new Error(
+        'Ocado returned a page with no product data — AWS WAF challenge or expired session. ' +
+        'Run `groc --provider ocado login` or `import-session --stdin`.'
+      );
+    }
+    return html;
+  }
+
   // -------------------------------------------------------------- search --
 
   async search(query: string, options?: SearchOptions): Promise<Product[]> {
-    return this.scrapeProductsPage(`/search?q=${encodeURIComponent(query)}`, options?.limit ?? 24);
+    const html = await this.fetchListingPage(`/search?q=${encodeURIComponent(query)}`);
+    const state = extractInitialState(html);
+    if (!state) {
+      throw new Error('Ocado returned a search page whose initial state could not be read.');
+    }
+    const ids = searchResultIds(state);
+    if (!ids) {
+      throw new Error(
+        'Ocado returned a search page with no search result list, so its layout has changed. ' +
+        'Its other product data, such as the trolley, is not a search result.'
+      );
+    }
+    const entities: Record<string, any> = state.data?.products?.productEntities ?? {};
+    return ids
+      .map(id => entities[id])
+      .filter(e => e?.name)
+      .slice(0, options?.limit ?? 24)
+      .map(e => this.mapEntity(e));
   }
 
   async getProduct(productId: string): Promise<Product> {
