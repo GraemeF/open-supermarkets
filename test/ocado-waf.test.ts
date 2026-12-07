@@ -17,7 +17,13 @@ const scratchHome = fs.mkdtempSync(path.join(os.tmpdir(), 'ocado-waf-'));
 process.env.HOME = scratchHome;
 
 // Loaded after HOME is set, because the session path is fixed when the module loads.
-const { OcadoProvider, isWafChallenge, oneCookiePerName } = require('../src/providers/ocado');
+const {
+  OcadoProvider,
+  isWafChallenge,
+  oneCookiePerName,
+  settleWithin,
+  cookiesForOcado,
+} = require('../src/providers/ocado');
 
 const sessionDir = path.join(scratchHome, '.ocado');
 const sessionFile = path.join(sessionDir, 'session.json');
@@ -131,7 +137,50 @@ function providerAnswering(replies: object[], renewWafToken: (cookies: any[]) =>
     assert.strictEqual(renewals, 0);
   });
 
+  await check('a trolley read challenged again after renewal is reported, not read as an empty trolley', async () => {
+    writeSession([{ name: 'aws-waf-token', value: 'stale', domain: '.ocado.com' }]);
+    const { provider } = providerAnswering([CHALLENGE, CHALLENGE], async (cookies) => cookies);
+    await assert.rejects(provider.getBasket(), /AWS WAF challenge again after the token was renewed/);
+  });
+
+  await check('requests challenged at the same time share one renewal', async () => {
+    writeSession([{ name: 'aws-waf-token', value: 'stale', domain: '.ocado.com' }]);
+    let renewals = 0;
+    const { provider, sentCookies } = providerAnswering(
+      [CHALLENGE, CHALLENGE, CHALLENGE, SEARCH_PAGE, SEARCH_PAGE, SEARCH_PAGE],
+      async () => {
+        renewals++;
+        return [{ name: 'aws-waf-token', value: 'fresh', domain: '.ocado.com' }];
+      },
+    );
+    await Promise.all([provider.search('eggs'), provider.search('milk'), provider.search('bread')]);
+    assert.strictEqual(renewals, 1);
+    assert.deepStrictEqual(sentCookies.slice(3), Array(3).fill('aws-waf-token=fresh'));
+  });
+
+  await check('a renewal step that never settles fails once its time is up', async () => {
+    await assert.rejects(
+      settleWithin(new Promise(() => {}), 10, 'the challenge did not finish'),
+      /the challenge did not finish/,
+    );
+  });
+
+  await check('a renewal step that settles in time gives its result', async () => {
+    assert.strictEqual(await settleWithin(Promise.resolve('token'), 1000, 'unused'), 'token');
+  });
+
   console.log('Ocado cookie jar');
+
+  await check('the renewed jar keeps every Ocado cookie and no other site\'s', () => {
+    const jar = cookiesForOcado([
+      { name: 'global_sid', value: 'login', domain: '.ocado.com', path: '/' },
+      { name: 'basket', value: 'scoped', domain: 'www.ocado.com', path: '/webshop' },
+      { name: 'other', value: 'kept', domain: '.account.ocado.com', path: '/' },
+      { name: 'sdk', value: 'dropped', domain: 'de6ef13c1ded.edge.sdk.awswaf.com', path: '/' },
+      { name: 'lookalike', value: 'dropped', domain: '.notocado.com', path: '/' },
+    ]);
+    assert.deepStrictEqual(jar.map((c: any) => c.value), ['login', 'scoped', 'kept']);
+  });
 
   await check('a cookie the server set on .www.ocado.com wins over the imported copy on .ocado.com', () => {
     const jar = oneCookiePerName([
