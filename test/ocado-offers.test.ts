@@ -4,7 +4,7 @@
  * Ocado states each product's live offers, such as "Buy any 2 for £10", in
  * two places. A search page's product entities list them under `offers`, and
  * the product endpoint the basket read uses lists them under `promotions`.
- * Either says `null` when the product has no offer. The shapes below are cut
+ * Neither key is sent for a product with no offer. The shapes below are cut
  * down from live responses.
  *
  * No network, no credentials. Ocado's responses come from a fake transport,
@@ -49,26 +49,23 @@ const multibuy = (description: string, requiredProductQuantity: number) => ({
 
 const price = (amount: string) => ({ current: { amount, currency: 'GBP' } });
 
-/** A search page entity, which carries its offers under `offers`. */
+/** A search page entity, which carries its offers under `offers`, and has no such key without one. */
 const searchEntity = (productId: string, name: string, offers: object[] | null) => ({
   productId,
   retailerProductId: productId.slice(-6),
   name,
   price: price('7.30'),
   available: true,
-  offer: offers?.[0] ?? null,
-  offers,
+  ...(offers && { offer: offers[0], offers }),
 });
 
-/** A product endpoint entry, which carries its offers under `promotions`. */
+/** A product endpoint entry, which carries its offers under `promotions`, and has no such key without one. */
 const productInfo = (productId: string, name: string, promotions: object[] | null) => ({
   productId,
   name,
   price: price('7.30'),
   available: true,
-  offer: null,
-  offers: null,
-  promotions: promotions?.map(({ id, ...rest }: any) => ({ promoId: id, ...rest })) ?? null,
+  ...(promotions && { promotions: promotions.map(({ id, ...rest }: any) => ({ promoId: id, ...rest })) }),
 });
 
 function searchPage(entities: any[]): string {
@@ -156,10 +153,15 @@ const offersByName = (rows: { name: string; offers?: string[] }[]) =>
     });
   });
 
-  await check('a product whose data says nothing about offers has unknown offers, not an empty list', async () => {
-    const { offer, offers, ...silent } = searchEntity(PRIDE_CANS, "Fuller's London Pride Cans", null);
-    const products = await ocadoServing(searchPage([silent])).search('london pride');
-    assert.strictEqual(products[0].offers, undefined);
+  await check('a basket line whose product the endpoint did not return has unknown offers', async () => {
+    const provider = providerAnswering((method, url) => {
+      if (method === 'GET' && url === '/') return HOME_PAGE_WITH_CSRF;
+      if (method === 'GET' && url.startsWith('/api/cart/')) return CART;
+      if (method === 'PUT' && url.startsWith('/api/webproductpagews/')) return { products: [] };
+      throw new Error(`unexpected ${method} ${url}`);
+    });
+    const basket = await provider.getBasket();
+    assert.deepStrictEqual(basket.items.map((i: any) => i.offers), [undefined, undefined]);
   });
 
   await check('a product with an offer that carries no text has unknown offers, not an empty list', async () => {
