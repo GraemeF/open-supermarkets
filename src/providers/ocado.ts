@@ -1,4 +1,4 @@
-import axios, { AxiosInstance } from 'axios';
+import axios, { AxiosInstance, AxiosResponse } from 'axios';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -25,7 +25,9 @@ import { perUnit, sumKnown, toPrice, toStock } from './normalise';
  *   - Writes additionally require header `x-csrf-token`. The token is embedded
  *     in every page's HTML initial-state blob: "csrf":{"token":"..."}.
  *     It is session-scoped and reusable; on 403 re-scrape once and retry.
- *   - Plain HTTP works — no browser/WAF dance needed once you hold cookies.
+ *   - AWS WAF challenges search and listing pages once the session's
+ *     `aws-waf-token` is a few minutes old. The provider then renews the
+ *     token in headless Chromium and retries once.
  *
  * Product identity: the API addresses products by UUID (`productId`), NOT the
  * numeric SKU in /products/slug/<sku> URLs. Search returns UUIDs; use those
@@ -87,6 +89,109 @@ const COMPLETED_ORDERS_QUERY = `query GetCompletedOrders($first: Int!, $after: S
 interface OcadoSession {
   cookies: any[];
   savedAt: string;
+}
+
+/** Renews Ocado's AWS WAF token from a session's cookies, answering with the cookies to use next. */
+export type WafTokenRenewer = (cookies: any[]) => Promise<any[]>;
+
+const WAF_TOKEN = 'aws-waf-token';
+const WAF_RENEWAL_TIMEOUT_MS = 20_000;
+const WAF_RETRIED = 'ocadoWafRetried';
+
+/**
+ * AWS WAF answers a request it wants a browser to prove itself on with 202
+ * and `x-amzn-waf-action: challenge` instead of the page. A token passes only
+ * for a few minutes after a browser last ran Ocado's challenge script, so an
+ * imported session's token soon stops passing.
+ */
+export function isWafChallenge(res: { status: number; headers: any }): boolean {
+  return res.status === 202 &&
+    String(res.headers?.['x-amzn-waf-action'] ?? '').toLowerCase() === 'challenge';
+}
+
+const domainSpecificity = (cookie: any) => String(cookie.domain ?? '').replace(/^\./, '').length;
+
+/**
+ * One cookie per name. A browser's jar can hold a name twice: the imported
+ * copy on `.ocado.com`, and the copy the server rotated on `www.ocado.com`.
+ * The server set the copy on the more specific domain, so that one wins.
+ */
+export function oneCookiePerName(cookies: any[]): any[] {
+  const byName = new Map<string, any>();
+  for (const cookie of cookies) {
+    const kept = byName.get(cookie.name);
+    if (!kept || domainSpecificity(cookie) > domainSpecificity(kept)) byName.set(cookie.name, cookie);
+  }
+  return [...byName.values()];
+}
+
+const wafTokenIn = (cookies: any[]) => cookies.find(c => c.name === WAF_TOKEN)?.value;
+
+/** The cookies in a browser's jar that belong to Ocado, whatever their path or subdomain. */
+export function cookiesForOcado(jar: any[]): any[] {
+  return jar.filter(c => isOcadoDomain(String(c.domain ?? '')));
+}
+
+/** `work`'s result, or an error carrying `message` if it has not settled within `ms`. */
+export function settleWithin<T>(work: Promise<T>, ms: number, message: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeUp = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), ms);
+  });
+  return Promise.race([work, timeUp]).finally(() => clearTimeout(timer));
+}
+
+const IMPORT_HINT = 'Import a fresh session with `import-session --stdin`.';
+
+/**
+ * Renew the WAF token as a browser does: load Ocado's home page in headless
+ * Chromium, so Ocado's own challenge script runs and sets a fresh token. The
+ * browser names this tool as its user agent and keeps Chromium's sandbox on.
+ * SUPERMARKET_CHROMIUM_PATH names a Chromium to run where Playwright's own
+ * build cannot start.
+ */
+export async function renewWafTokenInHeadlessChromium(cookies: any[]): Promise<any[]> {
+  const { chromium } = await import('playwright');
+  const browser = await chromium.launch({
+    headless: true,
+    chromiumSandbox: true,
+    executablePath: process.env.SUPERMARKET_CHROMIUM_PATH || undefined,
+  });
+  try {
+    const context = await browser.newContext({ userAgent: USER_AGENT });
+    // The old token stays out, so the challenge is solved afresh. Ocado
+    // refuses a token the script only refreshed from a stale one.
+    await context.addCookies(cookies.filter(c => c.name !== WAF_TOKEN).map(c => ({
+      name: c.name,
+      value: c.value,
+      domain: c.domain || `.${OCADO_DOMAIN}`,
+      path: c.path || '/',
+      secure: true,
+    })));
+    const staleToken = wafTokenIn(cookies);
+    const page = await context.newPage();
+    await page.goto(`${BASE_URL}/`, { waitUntil: 'domcontentloaded', timeout: WAF_RENEWAL_TIMEOUT_MS });
+    // The token cookie changes before the challenge is solved, so wait on AWS
+    // WAF's own integration, whose getToken() resolves once it is.
+    await page.waitForFunction(
+      () => typeof (globalThis as any).AwsWafIntegration?.getToken === 'function',
+      null,
+      { timeout: WAF_RENEWAL_TIMEOUT_MS },
+    );
+    await settleWithin(
+      page.evaluate(async () => {
+        await (globalThis as any).AwsWafIntegration.getToken();
+      }),
+      WAF_RENEWAL_TIMEOUT_MS,
+      `Ocado's challenge did not finish in headless Chromium. ${IMPORT_HINT}`,
+    );
+    const jar = cookiesForOcado(await context.cookies());
+    const token = wafTokenIn(jar);
+    if (token && token !== staleToken) return jar;
+    throw new Error(`Ocado's challenge did not renew the AWS WAF token in headless Chromium. ${IMPORT_HINT}`);
+  } finally {
+    await browser.close();
+  }
 }
 
 function ask(question: string): Promise<string> {
@@ -202,8 +307,12 @@ export class OcadoProvider implements GroceryProvider {
   readonly name = 'ocado';
   private client: AxiosInstance;
   private csrfToken: string | null = null;
+  private cookies: any[] = [];
+  private readonly renewWafToken: WafTokenRenewer;
+  private wafRenewal: Promise<void> | null = null;
 
-  constructor() {
+  constructor(options: { renewWafToken?: WafTokenRenewer } = {}) {
+    this.renewWafToken = options.renewWafToken ?? renewWafTokenInHeadlessChromium;
     this.client = axios.create({
       baseURL: BASE_URL,
       maxRedirects: 5,
@@ -212,18 +321,60 @@ export class OcadoProvider implements GroceryProvider {
         'Accept': 'application/json',
       },
     });
+    this.client.interceptors.response.use(res => this.retryOnceAfterWafChallenge(res));
     this.loadSession();
   }
 
   // ---------------------------------------------------------------- auth --
+
+  private useCookies(cookies: any[]): void {
+    this.cookies = cookies;
+    this.client.defaults.headers.common['Cookie'] =
+      cookies.map((c: any) => `${c.name}=${c.value}`).join('; ');
+  }
+
+  private cookieHeader(): unknown {
+    return this.client.defaults.headers.common['Cookie'];
+  }
+
+  /** Requests challenged while a renewal runs wait on that renewal rather than start their own. */
+  private renewWafTokenOnce(): Promise<void> {
+    this.wafRenewal ??= this.renewWafToken(this.cookies)
+      .then(renewed => {
+        const jar = oneCookiePerName(renewed);
+        OcadoProvider.saveSession(jar);
+        this.useCookies(jar);
+      })
+      .finally(() => {
+        this.wafRenewal = null;
+      });
+    return this.wafRenewal;
+  }
+
+  /**
+   * On a WAF challenge, renew the token, save the session with it, and send
+   * the request once more. A request sent before an earlier renewal finished
+   * is sent again with that renewal's cookies. A second challenge is an error.
+   */
+  private async retryOnceAfterWafChallenge(res: AxiosResponse): Promise<AxiosResponse> {
+    if (!isWafChallenge(res)) return res;
+    if ((res.config as any)[WAF_RETRIED]) {
+      throw new Error(`Ocado answered with an AWS WAF challenge again after the token was renewed. ${IMPORT_HINT}`);
+    }
+    if (res.config.headers?.['Cookie'] === this.cookieHeader()) await this.renewWafTokenOnce();
+    return this.client.request({
+      ...res.config,
+      [WAF_RETRIED]: true,
+      headers: { ...res.config.headers, Cookie: this.cookieHeader() },
+    } as any);
+  }
 
   private loadSession(): void {
     try {
       if (!fs.existsSync(SESSION_FILE)) return;
       const session: OcadoSession = JSON.parse(fs.readFileSync(SESSION_FILE, 'utf-8'));
       if (session.cookies?.length) {
-        this.client.defaults.headers.common['Cookie'] =
-          session.cookies.map((c: any) => `${c.name}=${c.value}`).join('; ');
+        this.useCookies(session.cookies);
       }
     } catch {
       // Ignore corrupt session — isAuthenticated() will report false.
@@ -283,8 +434,7 @@ export class OcadoProvider implements GroceryProvider {
 
       const cookies = await context.cookies();
       OcadoProvider.saveSession(cookies);
-      this.client.defaults.headers.common['Cookie'] =
-        cookies.map((c: any) => `${c.name}=${c.value}`).join('; ');
+      this.useCookies(cookies);
     } finally {
       await browser.close();
     }
@@ -293,6 +443,7 @@ export class OcadoProvider implements GroceryProvider {
   async logout(): Promise<void> {
     if (fs.existsSync(SESSION_FILE)) fs.unlinkSync(SESSION_FILE);
     delete this.client.defaults.headers.common['Cookie'];
+    this.cookies = [];
     this.csrfToken = null;
   }
 

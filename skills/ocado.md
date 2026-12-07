@@ -56,8 +56,10 @@ npm run groc -- --provider ocado import-session --file ~/Downloads/ocado-cookies
 ```
 
 **Notes:**
-- Ocado sits behind AWS WAF bot detection: cold HTTP requests get an empty 202 challenge. Real browser cookies (which carry the WAF token) make plain HTTP work, so `import-session` is the reliable path.
-- If commands fail with "AWS WAF challenge or expired session", re-import cookies.
+- Ocado sits behind AWS WAF bot detection. Search, favourites and category pages answer an empty 202 challenge unless the request carries an `aws-waf-token` solved in the last few minutes. The trolley, slots and the home page are not challenged.
+- On a challenge, the provider renews the token itself: it loads Ocado's home page in headless Chromium, which runs Ocado's own challenge script, saves the new cookies to the session file and retries once. The browser identifies itself with this tool's user agent and keeps Chromium's sandbox on.
+- Set `SUPERMARKET_CHROMIUM_PATH` to a Chromium binary where Playwright's own build cannot start, such as on NixOS.
+- If commands still fail with "AWS WAF challenge or expired session", the login itself has lapsed, so re-import cookies.
 - Session file: `~/.ocado/session.json`
 
 ---
