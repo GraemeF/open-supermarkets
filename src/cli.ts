@@ -74,8 +74,13 @@ function printProducts(products: any[]) {
       : '';
     console.log(`${i + 1}. ${p.name}${rating}`);
     console.log(`   ${money(p.retail_price.price, p.currency)}${size}${unit} ${stock}`);
+    printOffers(p.offers);
     console.log(`   ID: ${p.product_uid}\n`);
   });
+}
+
+function printOffers(offers: string[] | undefined) {
+  for (const offer of offers ?? []) console.log(`   🏷️  ${offer}`);
 }
 
 // Login
@@ -494,6 +499,7 @@ program
         basket.items.forEach((item, i) => {
           console.log(`${i + 1}. ${item.quantity}x ${item.name}`);
           console.log(`   ${money(item.unit_price, (basket as any).currency)} each = ${money(item.total_price, (basket as any).currency)}`);
+          printOffers(item.offers);
           console.log(`   ID: ${item.item_id}\n`);
         });
       }
