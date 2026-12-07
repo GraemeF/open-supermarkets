@@ -305,6 +305,20 @@ export function shelfLifeDays(raw?: { quantity?: unknown; unit?: unknown } | nul
 }
 
 /**
+ * The text of each offer Ocado states for a product. A search page's entity
+ * lists offers under `offers`, and the product endpoint under `promotions`,
+ * where its `offers` is always null. Either is null when the product has no
+ * offer. Undefined when the entity holds neither key, or lists an offer
+ * without its text, because the product then has an offer we cannot state.
+ */
+export function offerTexts(e: any): string[] | undefined {
+  const listed = [e?.offers, e?.promotions].find(Array.isArray);
+  if (!listed) return e?.offers === null || e?.promotions === null ? [] : undefined;
+  const texts = listed.map((offer: any) => String(offer?.description ?? '').trim());
+  return texts.every((text: string) => text !== '') ? texts : undefined;
+}
+
+/**
  * Map one `productEntities` entry onto the shared `Product` shape.
  *
  * Exported as a standalone function — the same shape `tesco-hu` uses — so the
@@ -330,6 +344,7 @@ export function normaliseEntity(e: any, provider: string = 'ocado'): Product {
     review_count: e?.ratingSummary?.count ?? undefined,
     size: e?.size?.value ?? undefined,
     shelf_life_days: shelfLifeDays(e?.guaranteedProductLife),
+    offers: offerTexts(e),
   };
 }
 
@@ -723,6 +738,7 @@ export class OcadoProvider implements GroceryProvider {
         quantity: qty,
         unit_price: perUnit(lineTotal, qty),
         total_price: lineTotal,
+        offers: offerTexts(p),
       };
     });
 
