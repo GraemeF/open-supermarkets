@@ -2,7 +2,7 @@
 name: ocado-groceries
 description: "Ocado UK grocery automation. Search products, manage basket, and book delivery at Ocado via CLI or MCP tools."
 license: MIT
-compatibility: Node.js 18+, TypeScript. London & South England delivery areas only.
+compatibility: Node.js 22.12+, TypeScript. London & South England delivery areas only.
 metadata:
   author: zish
   version: "2.1.0"

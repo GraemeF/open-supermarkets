@@ -2,7 +2,7 @@
 name: sainsburys-groceries
 description: "Sainsbury's UK grocery automation. Search products, manage basket, book delivery, and checkout at Sainsbury's via CLI or MCP tools."
 license: MIT
-compatibility: Node.js 18+, TypeScript, Playwright for auth. UK Sainsbury's delivery areas only.
+compatibility: Node.js 22.12+, TypeScript, Playwright for auth. UK Sainsbury's delivery areas only.
 metadata:
   author: zish
   version: "2.1.0"

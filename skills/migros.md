@@ -1,7 +1,7 @@
 ---
 name: migros-switzerland-groceries
 description: "Migros Switzerland: online-catalogue search and an anonymous guest basket, through a live Playwright browser context."
-compatibility: Node.js 18+, TypeScript, Playwright. Switzerland only.
+compatibility: Node.js 22.12+, TypeScript, Playwright. Switzerland only.
 metadata:
   author: vgvr0
   version: "3.0.0"

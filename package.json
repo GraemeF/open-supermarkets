@@ -70,7 +70,7 @@
     "url": "https://github.com/abracadabra50/open-supermarkets/issues"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=22.12.0"
   },
   "files": [
     "dist",

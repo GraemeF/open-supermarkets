@@ -2,7 +2,7 @@
 name: tesco-groceries
 description: "Tesco UK grocery automation. Search products, manage basket, book delivery, checkout, and manage repeat-purchase staples at Tesco via CLI or MCP tools."
 license: MIT
-compatibility: Node.js 18+, TypeScript, Playwright for auth. UK Tesco delivery areas only.
+compatibility: Node.js 22.12+, TypeScript, Playwright for auth. UK Tesco delivery areas only.
 metadata:
   author: zish
   version: "2.1.0"
