@@ -547,8 +547,9 @@ export class OcadoProvider implements GroceryProvider {
   }
 
   /**
-   * The one and only trolley write. Quantity is a DELTA (+N adds, -N removes,
-   * 0 silently no-ops, unavailable products silently no-op).
+   * The one and only trolley write. Quantity is a DELTA (+N adds, -N removes).
+   * It resolves even when Ocado leaves the trolley unchanged; `changeQuantity`
+   * checks.
    */
   private async applyQuantity(productId: string, delta: number, retry = true): Promise<void> {
     try {
@@ -569,6 +570,37 @@ export class OcadoProvider implements GroceryProvider {
       }
       const status = e.response?.status;
       throw new Error(`Ocado basket write failed${status ? ` (HTTP ${status})` : ''}: ${e.message}`);
+    }
+  }
+
+  private async heldQuantity(productId: string): Promise<number> {
+    const item = OcadoProvider.cartItems(await this.rawCart()).find((i: any) => i.productId === productId);
+    return item?.quantity ?? 0;
+  }
+
+  /**
+   * Take a trolley line from one quantity to another. Ocado answers a change
+   * it does not apply with a success status, so only the trolley tells.
+   */
+  private async changeQuantity(productId: string, from: number, to: number): Promise<void> {
+    if (from === to) return;
+    await this.applyQuantity(productId, to - from);
+    const held = await this.heldQuantity(productId);
+    if (held === to) return;
+    const unavailable = (await this.isListedUnavailable(productId))
+      ? ' Ocado lists this product as unavailable.'
+      : '';
+    throw new Error(
+      `Ocado's trolley holds ${held} of ${productId}, not the ${to} asked for.${unavailable}`
+    );
+  }
+
+  private async isListedUnavailable(productId: string): Promise<boolean> {
+    try {
+      const [product] = await this.productsInfo([productId]);
+      return toStock(product?.available) === false;
+    } catch {
+      return false;
     }
   }
 
@@ -755,30 +787,24 @@ export class OcadoProvider implements GroceryProvider {
   }
 
   async addToBasket(productId: string, quantity: number): Promise<void> {
-    await this.applyQuantity(productId, quantity);
+    const current = await this.heldQuantity(productId);
+    await this.changeQuantity(productId, current, current + quantity);
   }
 
   async updateBasketItem(itemId: string, quantity: number): Promise<void> {
-    // Interface semantics are absolute; Ocado's API is delta-based.
-    const cart = await this.rawCart();
-    const current = OcadoProvider.cartItems(cart)
-      .find((i: any) => i.productId === itemId)?.quantity ?? 0;
-    const delta = quantity - current;
-    if (delta !== 0) await this.applyQuantity(itemId, delta);
+    await this.changeQuantity(itemId, await this.heldQuantity(itemId), quantity);
   }
 
   async removeFromBasket(itemId: string): Promise<void> {
-    const cart = await this.rawCart();
-    const current = OcadoProvider.cartItems(cart)
-      .find((i: any) => i.productId === itemId)?.quantity ?? 0;
+    const current = await this.heldQuantity(itemId);
     if (current === 0) throw new Error(`Item not in Ocado trolley: ${itemId}`);
-    await this.applyQuantity(itemId, -current);
+    await this.changeQuantity(itemId, current, 0);
   }
 
   async clearBasket(): Promise<void> {
     const cart = await this.rawCart();
     for (const i of OcadoProvider.cartItems(cart)) {
-      if (i.productId && i.quantity) await this.applyQuantity(i.productId, -i.quantity);
+      if (i.productId && i.quantity) await this.changeQuantity(i.productId, i.quantity, 0);
     }
   }
 
