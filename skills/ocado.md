@@ -145,6 +145,8 @@ POST /graphql                                     # Order history (GetCompletedO
 
 Writes need an `x-csrf-token` header scraped from any page's HTML — handled automatically, with one re-scrape on 403.
 
+Ocado answers a write with a success status even when it leaves the quantity alone, so each trolley change reads the trolley back. It fails, naming the quantity held and the quantity asked for, when the two differ.
+
 ---
 
 ## Example Agent Workflow
