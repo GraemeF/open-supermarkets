@@ -42,17 +42,22 @@ interface FakeOcado {
   stuck?: string[];
   unavailable?: string[];
   productEndpointDown?: boolean;
+  /** The trolley cannot be read once a change has been sent. */
+  readBackDown?: boolean;
 }
 
 function providerFor(ocado: FakeOcado) {
   const provider = new OcadoProvider();
+  let changeSent = false;
   const answer = (method: string, url: string, body: any) => {
     if (method === 'GET' && url === '/') return '<html>"csrf":{"token":"test-token"}</html>';
     if (method === 'GET' && url.startsWith('/api/cart/')) {
+      if (changeSent && ocado.readBackDown) throw new Error('socket hang up');
       const held = Object.entries(ocado.trolley).filter(([, quantity]) => quantity > 0);
       return { items: held.map(([productId, quantity]) => ({ productId, quantity })) };
     }
     if (method === 'POST' && url.includes('/apply-quantity')) {
+      changeSent = true;
       for (const { productId, quantity: delta } of body) {
         const wanted = (ocado.trolley[productId] ?? 0) + delta;
         const refused =
@@ -118,7 +123,7 @@ function providerFor(ocado: FakeOcado) {
 
   await check('a refused change to an available product gives no reason', async () => {
     const provider = providerFor({ trolley: { [SHAKE]: 2 }, limits: { [SHAKE]: 2 } });
-    await assert.rejects(provider.updateBasketItem(SHAKE, 3), (err: Error) => !err.message.includes('unavailable'));
+    await assert.rejects(provider.updateBasketItem(SHAKE, 3), /not the 3 asked for\.$/);
   });
 
   await check('a refused change still names both quantities when the product endpoint fails', async () => {
@@ -137,9 +142,40 @@ function providerFor(ocado: FakeOcado) {
     await assert.rejects(provider.removeFromBasket(SHAKE), /trolley holds 2 of .*not the 0 asked for/);
   });
 
-  await check('clearing the trolley fails when Ocado keeps a line', async () => {
-    const provider = providerFor({ trolley: { [ALE]: 1, [SHAKE]: 2 }, stuck: [SHAKE] });
-    await assert.rejects(provider.clearBasket(), /trolley holds 2 of .*not the 0 asked for/);
+  await check('clearing the trolley removes every line it can, then fails naming the lines Ocado kept', async () => {
+    const ocado = { trolley: { [SHAKE]: 2, [ALE]: 1 }, stuck: [SHAKE] };
+    await assert.rejects(providerFor(ocado).clearBasket(), new RegExp(`trolley still holds 2 of ${SHAKE}\\.$`));
+    assert.strictEqual(ocado.trolley[ALE], 0);
+  });
+
+  await check('clearing a trolley Ocado empties succeeds', async () => {
+    const ocado = { trolley: { [SHAKE]: 2, [ALE]: 1 } };
+    await providerFor(ocado).clearBasket();
+    assert.deepStrictEqual(ocado.trolley, { [SHAKE]: 0, [ALE]: 0 });
+  });
+
+  await check('a change whose read-back fails says it was sent and to check the trolley before retrying', async () => {
+    const provider = providerFor({ trolley: { [SHAKE]: 1 }, readBackDown: true });
+    await assert.rejects(provider.addToBasket(SHAKE, 1), /change was sent.*socket hang up.*[Cc]heck the trolley before retrying/);
+  });
+
+  await check('a quantity given as text counts as its number', async () => {
+    const ocado = { trolley: { [SHAKE]: 1 } };
+    const provider = providerFor(ocado);
+    await provider.addToBasket(SHAKE, '2' as any);
+    assert.strictEqual(ocado.trolley[SHAKE], 3);
+    await provider.updateBasketItem(SHAKE, '2' as any);
+    assert.strictEqual(ocado.trolley[SHAKE], 2);
+  });
+
+  await check('a quantity that is not a whole number is refused and changes nothing', async () => {
+    const ocado = { trolley: { [SHAKE]: 1 } };
+    const provider = providerFor(ocado);
+    for (const quantity of [null, NaN, 1.5, -1, 'two']) {
+      await assert.rejects(provider.addToBasket(SHAKE, quantity as any), /whole number/);
+      await assert.rejects(provider.updateBasketItem(SHAKE, quantity as any), /whole number/);
+    }
+    assert.strictEqual(ocado.trolley[SHAKE], 1);
   });
 
   if (failures) {

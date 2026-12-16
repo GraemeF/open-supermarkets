@@ -347,6 +347,14 @@ export function normaliseEntity(e: any, provider: string = 'ocado'): Product {
   };
 }
 
+/** A batch file or an MCP caller can send a quantity as text, or as nothing at all. */
+function wholeQuantity(quantity: unknown): number {
+  if (!/^\d+$/.test(String(quantity))) {
+    throw new Error(`An Ocado trolley quantity must be a whole number, not ${quantity}.`);
+  }
+  return Number(quantity);
+}
+
 export class OcadoProvider implements GroceryProvider {
   readonly name = 'ocado';
   private client: AxiosInstance;
@@ -548,8 +556,8 @@ export class OcadoProvider implements GroceryProvider {
 
   /**
    * The one and only trolley write. Quantity is a DELTA (+N adds, -N removes).
-   * It resolves even when Ocado leaves the trolley unchanged; `changeQuantity`
-   * checks.
+   * It resolves even when Ocado leaves the trolley unchanged, so each caller
+   * reads the trolley back.
    */
   private async applyQuantity(productId: string, delta: number, retry = true): Promise<void> {
     try {
@@ -585,7 +593,7 @@ export class OcadoProvider implements GroceryProvider {
   private async changeQuantity(productId: string, from: number, to: number): Promise<void> {
     if (from === to) return;
     await this.applyQuantity(productId, to - from);
-    const held = await this.heldQuantity(productId);
+    const held = await this.readBack(() => this.heldQuantity(productId));
     if (held === to) return;
     const unavailable = (await this.isListedUnavailable(productId))
       ? ' Ocado lists this product as unavailable.'
@@ -593,6 +601,18 @@ export class OcadoProvider implements GroceryProvider {
     throw new Error(
       `Ocado's trolley holds ${held} of ${productId}, not the ${to} asked for.${unavailable}`
     );
+  }
+
+  /** An add repeated after a failed read-back adds twice, so the error says the change was sent. */
+  private async readBack<T>(read: () => Promise<T>): Promise<T> {
+    try {
+      return await read();
+    } catch (e: any) {
+      throw new Error(
+        `The change was sent to Ocado, but the trolley could not be read back (${e.message}). ` +
+        'Check the trolley before retrying.'
+      );
+    }
   }
 
   private async isListedUnavailable(productId: string): Promise<boolean> {
@@ -787,12 +807,14 @@ export class OcadoProvider implements GroceryProvider {
   }
 
   async addToBasket(productId: string, quantity: number): Promise<void> {
+    const added = wholeQuantity(quantity);
     const current = await this.heldQuantity(productId);
-    await this.changeQuantity(productId, current, current + quantity);
+    await this.changeQuantity(productId, current, current + added);
   }
 
   async updateBasketItem(itemId: string, quantity: number): Promise<void> {
-    await this.changeQuantity(itemId, await this.heldQuantity(itemId), quantity);
+    const wanted = wholeQuantity(quantity);
+    await this.changeQuantity(itemId, await this.heldQuantity(itemId), wanted);
   }
 
   async removeFromBasket(itemId: string): Promise<void> {
@@ -804,7 +826,12 @@ export class OcadoProvider implements GroceryProvider {
   async clearBasket(): Promise<void> {
     const cart = await this.rawCart();
     for (const i of OcadoProvider.cartItems(cart)) {
-      if (i.productId && i.quantity) await this.changeQuantity(i.productId, i.quantity, 0);
+      if (i.productId && i.quantity) await this.applyQuantity(i.productId, -i.quantity);
+    }
+    const kept = OcadoProvider.cartItems(await this.readBack(() => this.rawCart())).filter((i: any) => i.quantity);
+    if (kept.length > 0) {
+      const lines = kept.map((i: any) => `${i.quantity} of ${i.productId}`).join(', ');
+      throw new Error(`Ocado did not empty the trolley: the trolley still holds ${lines}.`);
     }
   }
 
