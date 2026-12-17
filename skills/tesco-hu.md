@@ -2,7 +2,7 @@
 name: tesco-hungary-groceries
 description: "Tesco Magyarország (bevasarlas.tesco.hu) grocery search and basket via CLI or MCP. Anonymous catalogue search in Hungarian with forint prices; basket needs an imported browser session."
 license: MIT
-compatibility: Node.js 18+, TypeScript. No browser needed for search. Hungary only.
+compatibility: Node.js 22.12+, TypeScript. No browser needed for search. Hungary only.
 metadata:
   author: benedek
   version: "1.0.0"

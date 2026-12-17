@@ -11,5 +11,12 @@
   "vulnerabilityAlerts": {
     "minimumReleaseAge": null,
     "labels": ["security"]
-  }
+  },
+  "packageRules": [
+    {
+      "description": "Node types stay on the oldest Node major the engines field allows, so tsc refuses an API that Node lacks.",
+      "matchPackageNames": ["@types/node"],
+      "allowedVersions": "<23"
+    }
+  ]
 }
