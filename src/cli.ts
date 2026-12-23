@@ -11,7 +11,7 @@ import {
   checkAccess,
   type Need,
 } from './providers/registry';
-import type { Capability, FullGroceryProvider } from './providers/types';
+import type { Capability, FullGroceryProvider, PlacedOrder } from './providers/types';
 import { money, byPrice, cheapest, dealCandidates, stockLabel } from './format';
 import { explain } from './errors';
 // Tesco is imported as a *type only* — a value import here would pull Playwright
@@ -690,6 +690,35 @@ program
       console.error('❌ Failed to get orders:', explain(error, { provider: cmd?.optsWithGlobals?.().provider ?? program.opts().provider, action: 'get orders' }));
       console.log('\nNote: Order history may require additional permissions.');
       console.log('Try logging in again or check the website.\n');
+      process.exit(1);
+    }
+  });
+
+// One placed order
+program
+  .command('order <order-id>')
+  .description('View one placed order, with substitutes and expiry dates (Ocado)')
+  .option('--json', 'Output as JSON')
+  .action(async (orderId, options, cmd) => {
+    try {
+      const provider: any = await getProvider(cmd.optsWithGlobals(), { capability: 'orders', extra: 'placed-order' });
+      const order: PlacedOrder = await provider.getPlacedOrder(orderId);
+      if (options.json) {
+        console.log(JSON.stringify(order, null, 2));
+        return;
+      }
+      console.log(`\n📦 ${provider.name.toUpperCase()} Order #${order.order_id} (${order.status})\n`);
+      for (const item of order.items) {
+        console.log(`${item.quantity} x ${item.name}${item.size ? `, ${item.size}` : ''}`);
+        if (item.expires_on) console.log(`   Expires: ${item.expires_on}`);
+        if (item.replaces) {
+          console.log(`   Instead of: ${item.replaces.quantity} x ${item.replaces.name}${item.replaces.size ? `, ${item.replaces.size}` : ''}`);
+        }
+      }
+      for (const item of order.missing) console.log(`Missing: ${item.quantity} x ${item.name}`);
+      console.log();
+    } catch (error: any) {
+      console.error('❌ Failed to get the order:', explain(error, { provider: cmd?.optsWithGlobals?.().provider ?? program.opts().provider, action: 'get order' }));
       process.exit(1);
     }
   });

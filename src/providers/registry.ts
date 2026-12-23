@@ -49,7 +49,7 @@ export const PROVIDERS: ProviderManifest[] = [
     auth: 'credentials',
     session: '.ocado/session.json',
     searchNeedsSession: true,
-    extras: ['login', 'favourites', 'categories', 'browse', 'regulars'],
+    extras: ['login', 'favourites', 'categories', 'browse', 'regulars', 'placed-order'],
     tier: 'core',
     maintainer: 'abracadabra50',
     load: async () => (await import('./ocado')).OcadoProvider,
@@ -325,7 +325,7 @@ export function loginHint(id: string): string {
 }
 
 /** Account-only extras: these always need the stored login when there is one. */
-const ACCOUNT_EXTRAS = new Set<Extra>(['favourites', 'regulars', 'staples']);
+const ACCOUNT_EXTRAS = new Set<Extra>(['favourites', 'regulars', 'placed-order', 'staples']);
 
 /** What an operation needs from a provider. */
 export interface Need {

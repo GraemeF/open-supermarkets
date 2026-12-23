@@ -119,6 +119,31 @@ export interface Order {
   items: BasketItem[];
 }
 
+export interface OrderedProduct {
+  product_uid: string;
+  name: string;
+  quantity: number;
+  /** The retailer's text for one pack, such as "500g" or "6 per pack". */
+  size?: string;
+}
+
+export interface PlacedOrderLine extends OrderedProduct {
+  /** YYYY-MM-DD, as the retailer dates the pack it picked. Absent means it gave no date. */
+  expires_on?: string;
+  /** Set on a substitute: the product it came in place of. */
+  replaces?: OrderedProduct;
+}
+
+/** One order as the retailer will bring it, rather than as it was placed. */
+export interface PlacedOrder {
+  order_id: string;
+  status: string;
+  /** What is coming, substitutes included. */
+  items: PlacedOrderLine[];
+  /** Ordered products that are not coming and have no substitute. */
+  missing: OrderedProduct[];
+}
+
 export interface SearchOptions {
   limit?: number;
   offset?: number;
@@ -159,6 +184,7 @@ export type Extra =
   | 'categories'  // category tree
   | 'browse'      // list products in a category path
   | 'regulars'    // Ocado "Regulars"
+  | 'placed-order' // one placed order, with substitutes and expiry dates
   | 'staples';    // Tesco repeat-purchase staples from order history
 
 export type ProviderTier =

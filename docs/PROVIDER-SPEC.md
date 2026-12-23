@@ -21,7 +21,7 @@ Required semantics:
 - `credit`: protocol/documentation attribution where appropriate.
 - `session`: where a stored login lives, relative to the home directory (e.g. `.tesco-hu/session.json`). Omit it when auth comes from environment variables or there is none.
 - `searchNeedsSession`: `true` only if search itself needs that stored login. Defaults to false.
-- `extras`: provider-specific features beyond the shared capabilities: `login` (scripted email/password login), `favourites`, `categories`, `browse`, `regulars`, `staples`. Declare only the ones the class actually implements.
+- `extras`: provider-specific features beyond the shared capabilities: `login` (scripted email/password login), `favourites`, `categories`, `browse`, `regulars`, `placed-order`, `staples`. Declare only the ones the class actually implements.
 - `load`: lazy dynamic import of the provider implementation.
 
 The registry is the source of truth. The CLI, HTTP API and MCP server route through `checkAccess()` / `openProvider()` in `src/providers/registry.ts`. Each surface keeps one table mapping its commands, routes or tools to a capability plus an optional extra (`src/mcp-routes.ts`, `ROUTES` in `src/http-server.ts`, and the `getProvider(..., need)` calls in `src/cli.ts`). Everything else is derived from the manifest: which providers each MCP tool's `provider` enum lists, the refusal of unsupported operations before provider code loads, and the MCP login gate.

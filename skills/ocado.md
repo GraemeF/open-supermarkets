@@ -97,6 +97,7 @@ npm run groc -- --provider ocado regulars --json           # Recurring-shopping 
 ```bash
 npm run groc -- --provider ocado slots                     # View delivery slots (works)
 npm run groc -- --provider ocado orders                    # Order history with line items (works)
+npm run groc -- --provider ocado order <order-id> --json   # One placed order, with substitutes, missing products and expiry dates
 npm run groc -- --provider ocado book <slot-id>            # ❌ NOT implemented (AWS WAF) — errors
 npm run groc -- --provider ocado checkout                  # ❌ NOT implemented (AWS WAF) — errors
 ```
