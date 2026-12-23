@@ -98,6 +98,7 @@ npm run groc -- --provider ocado regulars --json           # Recurring-shopping 
 npm run groc -- --provider ocado slots                     # View delivery slots (works)
 npm run groc -- --provider ocado orders                    # Order history with line items (works)
 npm run groc -- --provider ocado order <order-id> --json   # One placed order, with substitutes, missing products and expiry dates
+                                                           #   once Ocado has picked it, on the morning of the delivery
 npm run groc -- --provider ocado book <slot-id>            # ❌ NOT implemented (AWS WAF) — errors
 npm run groc -- --provider ocado checkout                  # ❌ NOT implemented (AWS WAF) — errors
 ```
@@ -142,6 +143,7 @@ POST /api/cart/v1/carts/active/apply-quantity     # Write trolley (quantities ar
 PUT  /api/webproductpagews/v6/products            # Batch product info by UUID
 POST /api/ecomslots/v2/slots                      # Delivery slots
 POST /graphql                                     # Order history (GetCompletedOrders)
+GET  /api/order/v6/orders/<id>                    # One order, with substitutes and expiry dates once picked
 ```
 
 Writes need an `x-csrf-token` header scraped from any page's HTML — handled automatically, with one re-scrape on 403.

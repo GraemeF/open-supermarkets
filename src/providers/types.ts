@@ -134,7 +134,12 @@ export interface PlacedOrderLine extends OrderedProduct {
   replaces?: OrderedProduct;
 }
 
-/** One order as the retailer will bring it, rather than as it was placed. */
+/**
+ * One order as the retailer will bring it, rather than as it was placed.
+ *
+ * The retailer knows of substitutes, missing products and expiry dates only
+ * once it has picked the order. Before then their absence says nothing.
+ */
 export interface PlacedOrder {
   order_id: string;
   status: string;

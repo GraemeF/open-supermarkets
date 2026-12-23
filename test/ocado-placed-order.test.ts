@@ -13,6 +13,7 @@ import assert from 'node:assert';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { AxiosError } from 'axios';
 
 process.env.HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'ocado-placed-order-'));
 
@@ -56,6 +57,20 @@ const PICKED = {
     returns: [],
   },
 };
+
+const withGroups = (groups: any) => ({
+  [ORDER_ID]: { ...PICKED, groupedProducts: { ...PICKED.groupedProducts, ...groups } },
+});
+
+function providerAnswering(data: any, status = 200) {
+  const provider = new OcadoProvider();
+  (provider as any).client.defaults.adapter = async (config: any) => {
+    const response = { status, statusText: '', headers: {}, config, data };
+    if (status >= 400) throw new AxiosError(`Request failed with status code ${status}`, undefined, config, null, response as any);
+    return response;
+  };
+  return provider;
+}
 
 function providerFor(orders: Record<string, any>) {
   const provider = new OcadoProvider();
@@ -126,6 +141,36 @@ function providerFor(orders: Record<string, any>) {
   await check('an order without its product groups fails rather than reading as empty', async () => {
     const { provider } = providerFor({ [ORDER_ID]: { orderId: ORDER_ID, status: 'PICKED' } });
     await assert.rejects(provider.getPlacedOrder(ORDER_ID), /product list/);
+  });
+
+  await check('a replaced product with no substitute listed fails, naming it, rather than vanishing', async () => {
+    for (const substitutes of [[], undefined]) {
+      const { provider } = providerFor(withGroups({ substitutes: [line(3, 'Test Juice', 2, '900ml', null, { substitutes })] }));
+      await assert.rejects(provider.getPlacedOrder(ORDER_ID), /Test Juice/);
+    }
+  });
+
+  await check('an at-risk product that is on no other list fails, naming it, rather than vanishing', async () => {
+    const { provider } = providerFor(withGroups({ productsAtRisk: [line(6, 'Test Cream', 1, '300ml', null)] }));
+    await assert.rejects(provider.getPlacedOrder(ORDER_ID), /Test Cream/);
+  });
+
+  await check('an at-risk product that is also a line is read once', async () => {
+    const { provider } = providerFor(withGroups({ productsAtRisk: [PICKED.groupedProducts.products[0]] }));
+    assert.strictEqual((await provider.getPlacedOrder(ORDER_ID)).items.length, 3);
+  });
+
+  await check('a line without a quantity fails, naming it', async () => {
+    const { provider } = providerFor(withGroups({ products: [{ ...line(1, 'Test Apples', 2, null, null), quantity: undefined }] }));
+    await assert.rejects(provider.getPlacedOrder(ORDER_ID), /Test Apples/);
+  });
+
+  await check('a page in place of the order data is not reported as a missing order', async () => {
+    await assert.rejects(providerAnswering('<html>Log in</html>').getPlacedOrder(ORDER_ID), /did not return order data.*session/);
+  });
+
+  await check('a refused request keeps its HTTP status', async () => {
+    await assert.rejects(providerAnswering({}, 403).getPlacedOrder(ORDER_ID), (err: any) => err.response?.status === 403);
   });
 
   await check('an order id that is not a number is refused before any request', async () => {
