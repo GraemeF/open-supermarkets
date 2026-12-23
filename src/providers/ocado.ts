@@ -3,7 +3,10 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as readline from 'readline';
-import { GroceryProvider, Product, Basket, BasketItem, DeliverySlot, Order, SearchOptions } from './types';
+import {
+  GroceryProvider, Product, Basket, BasketItem, DeliverySlot, Order, OrderedProduct, PlacedOrder, PlacedOrderLine,
+  SearchOptions,
+} from './types';
 import { perUnit, sumKnown, toPrice, toStock } from './normalise';
 
 /**
@@ -353,6 +356,18 @@ function wholeQuantity(quantity: unknown): number {
     throw new Error(`An Ocado trolley quantity must be a whole number, not ${quantity}.`);
   }
   return Number(quantity);
+}
+
+function orderedProduct(p: any): OrderedProduct {
+  if (!p.productId || !p.name || typeof p.quantity !== 'number') {
+    throw new Error(`Ocado returned a product without its id, name or quantity: ${p.name ?? p.productId ?? 'unnamed'}`);
+  }
+  const size = p.packInfo?.packSizeDescription;
+  return { product_uid: p.productId, name: p.name, quantity: p.quantity, ...(size && { size }) };
+}
+
+function placedOrderLine(p: any): PlacedOrderLine {
+  return { ...orderedProduct(p), ...(p.expirationDate && { expires_on: p.expirationDate }) };
 }
 
 export class OcadoProvider implements GroceryProvider {
@@ -923,6 +938,41 @@ export class OcadoProvider implements GroceryProvider {
         items,
       };
     }));
+  }
+
+  /**
+   * One placed order. Ocado adds substitutes, missing products and expiry
+   * dates once it has picked the order, on the morning of the delivery.
+   */
+  async getPlacedOrder(orderId: string): Promise<PlacedOrder> {
+    if (!/^\d+$/.test(orderId)) throw new Error(`"${orderId}" is not an Ocado order number`);
+    const res = await this.client.get(`/api/order/v6/orders/${orderId}`);
+    const orders = res.data?.entities?.order;
+    if (!orders || typeof orders !== 'object') {
+      throw new Error('Ocado did not return order data. The session may have expired');
+    }
+    const order = orders[orderId];
+    if (!order) throw new Error(`Ocado returned no order ${orderId} for this account`);
+    const { products, substitutes, missings, productsAtRisk = [] } = order.groupedProducts ?? {};
+    if (![products, substitutes, missings, productsAtRisk].every(Array.isArray)) {
+      throw new Error(`Ocado returned order ${orderId} without its product lists`);
+    }
+    const unreplaced = substitutes.find((original: any) => !original.substitutes?.length);
+    if (unreplaced) throw new Error(`Ocado lists ${unreplaced.name} as substituted but names no substitute`);
+    const listed = new Set([...products, ...substitutes, ...missings].map((p: any) => p.productId));
+    const unlisted = productsAtRisk.find((p: any) => !listed.has(p.productId));
+    if (unlisted) throw new Error(`Ocado lists ${unlisted.name} as at risk but on no other list`);
+    return {
+      order_id: orderId,
+      status: order.status,
+      items: [
+        ...products.map(placedOrderLine),
+        ...substitutes.flatMap((original: any) =>
+          original.substitutes.map((p: any) => ({ ...placedOrderLine(p), replaces: orderedProduct(original) }))
+        ),
+      ],
+      missing: missings.map(orderedProduct),
+    };
   }
 
   /** Recurring-shopping ("Regulars") definitions. Empty array if none set up. */
